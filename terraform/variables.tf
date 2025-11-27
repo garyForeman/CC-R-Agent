@@ -13,3 +13,9 @@ variable "gcs_bucket_name" {
   type        = string
   description = "The name of the GCS bucket to store CC&R PDFs. Must be globally unique."
 }
+
+variable "artifact_registry_repo_name" {
+  type        = string
+  description = "The name of the Artifact Registry repository for Docker images."
+  default     = "ccr-agent-repo"
+}
