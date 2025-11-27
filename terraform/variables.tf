@@ -8,3 +8,8 @@ variable "gcp_region" {
   description = "The GCP region to deploy resources into."
   default     = "us-central1"
 }
+
+variable "gcs_bucket_name" {
+  type        = string
+  description = "The name of the GCS bucket to store CC&R PDFs. Must be globally unique."
+}
