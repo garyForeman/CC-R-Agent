@@ -12,6 +12,9 @@ provider "google" {
   region  = var.gcp_region
 }
 
+data "google_project" "project" {
+}
+
 resource "google_project_service" "apis" {
   for_each = toset([
     "cloudfunctions.googleapis.com",
@@ -19,6 +22,8 @@ resource "google_project_service" "apis" {
     "run.googleapis.com",        # Required by Cloud Functions v2
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
+    "eventarc.googleapis.com",   # Required for event triggers
+    "pubsub.googleapis.com",     # Used by Eventarc for event routing
   ])
   project            = var.gcp_project_id
   service            = each.key
@@ -51,6 +56,45 @@ resource "google_service_account" "function_sa" {
   project      = var.gcp_project_id
 }
 
+# Grant the Eventarc service account the necessary permissions to manage triggers.
+# This is required for the event_trigger block in the function resource.
+resource "google_project_iam_member" "eventarc_service_agent" {
+  project = var.gcp_project_id
+  role    = "roles/eventarc.serviceAgent"
+  member  = "serviceAccount:service-${data.google_project.project.number}@gcp-sa-eventarc.iam.gserviceaccount.com"
+}
+
+# Grant the Cloud Storage service agent permission to publish to Pub/Sub topics.
+# This is required by Eventarc to create a trigger for a GCS bucket.
+resource "google_project_iam_member" "gcs_pubsub_publisher" {
+  project = var.gcp_project_id
+  role    = "roles/pubsub.publisher"
+  member  = "serviceAccount:service-${data.google_project.project.number}@gs-project-accounts.iam.gserviceaccount.com"
+  depends_on = [google_project_service.apis]
+}
+
+# Grant the service account permission to be invoked by Cloud Functions/Run.
+# This allows the Eventarc trigger to start the function.
+resource "google_project_iam_member" "function_invoker" {
+  project = var.gcp_project_id
+  role    = "roles/run.invoker"
+  member  = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+# Grant the service account permission to receive Eventarc events.
+resource "google_project_iam_member" "event_receiver" {
+  project = var.gcp_project_id
+  role    = "roles/eventarc.eventReceiver"
+  member  = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+# Grant the service account permission to read objects from the PDF bucket.
+resource "google_storage_bucket_iam_member" "pdf_reader" {
+  bucket = google_storage_bucket.ccr_pdfs.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
 # Define the Cloud Function resource
 resource "google_cloudfunctions2_function" "pdf_processor" {
   name     = "ccr-pdf-processor"
@@ -60,8 +104,16 @@ resource "google_cloudfunctions2_function" "pdf_processor" {
   build_config {
     runtime     = "python311"
     entry_point = "process_ccr_pdf"
-    # This block is now empty because we are not building from source.
-    # Instead, we specify the pre-built image in the service_config.
+    # Tell Cloud Build where to find the source code.
+    # Terraform will zip the specified directory and upload it.
+    source {
+      storage_source {
+        # This is a temporary bucket Terraform uses for the source upload.
+        # It is NOT your ccr_pdfs bucket.
+        bucket = google_storage_bucket.ccr_pdfs.name
+        object = google_storage_bucket_object.source_archive.name
+      }
+    }
   }
 
   service_config {
@@ -70,10 +122,6 @@ resource "google_cloudfunctions2_function" "pdf_processor" {
     available_memory      = "256Mi"
     timeout_seconds       = 60
     service_account_email = google_service_account.function_sa.email
-    # This tells the function which Docker image to run.
-    # NOTE: You must build and push an image with this name and tag first!
-    docker_repository = google_artifact_registry_repository.docker_repo.id
-    docker_image      = "${var.gcp_region}-docker.pkg.dev/${var.gcp_project_id}/${google_artifact_registry_repository.docker_repo.repository_id}/ccr-pdf-processor:latest"
   }
 
   event_trigger {
@@ -87,5 +135,27 @@ resource "google_cloudfunctions2_function" "pdf_processor" {
     }
   }
 
-  depends_on = [google_project_service.apis, google_artifact_registry_repository.docker_repo]
+  depends_on = [
+    google_project_service.apis,
+    google_artifact_registry_repository.docker_repo,
+    google_project_iam_member.function_invoker,
+    google_project_iam_member.event_receiver,
+    google_storage_bucket_iam_member.pdf_reader,
+    google_storage_bucket_object.source_archive,
+    google_project_iam_member.eventarc_service_agent,
+    google_project_iam_member.gcs_pubsub_publisher
+  ]
+}
+
+# The source code for the function needs to be uploaded to GCS for Cloud Build to use.
+data "archive_file" "function_source" {
+  type        = "zip"
+  source_dir  = "../functions"
+  output_path = "/tmp/functions.zip"
+}
+
+resource "google_storage_bucket_object" "source_archive" {
+  name   = "source.zip"
+  bucket = google_storage_bucket.ccr_pdfs.name
+  source = data.archive_file.function_source.output_path
 }
