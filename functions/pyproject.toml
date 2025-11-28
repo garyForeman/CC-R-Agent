@@ -1,0 +1,11 @@
+[project]
+name = "ccr-pdf-processor"
+version = "0.1.0"
+dependencies = [
+    "functions-framework==3.*",
+    # We will add more dependencies here later
+]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"

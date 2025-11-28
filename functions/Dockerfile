@@ -6,9 +6,9 @@ FROM gcr.io/google-appengine/python:3.11
 WORKDIR /app
 
 # Copy the requirements file and install dependencies.
-# This layer is cached by Docker, so it only re-runs if requirements.txt changes.
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# This layer is cached by Docker, so it only re-runs if pyproject.toml changes.
+COPY pyproject.toml .
+RUN pip install --no-cache-dir .
 
 # Copy the rest of your application code into the container.
 COPY . .
