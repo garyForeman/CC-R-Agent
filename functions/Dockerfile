@@ -5,10 +5,15 @@ FROM gcr.io/google-appengine/python:3.11
 # Set the working directory inside the container
 WORKDIR /app
 
-# Copy the requirements file and install dependencies.
+# First, install uv itself into the container.
+RUN pip install uv
+
+# Copy dependency definitions and the lock file.
 # This layer is cached by Docker, so it only re-runs if pyproject.toml changes.
-COPY pyproject.toml .
-RUN pip install --no-cache-dir .
+COPY pyproject.toml uv.lock ./
+
+# Use uv to install the exact dependencies from the lock file.
+RUN uv pip sync --no-cache uv.lock
 
 # Copy the rest of your application code into the container.
 COPY . .
