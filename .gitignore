@@ -205,3 +205,13 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Terraform secret values
+*.tfvars
+
+# Terraform state files
+*.tfstate
+*.tfstate.*
+
+#Terraform artifacts
+*.terraform*
